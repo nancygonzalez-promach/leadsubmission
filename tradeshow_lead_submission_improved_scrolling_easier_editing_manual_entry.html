@@ -1,0 +1,523 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Tradeshow Lead Submission — Improved</title>
+<link rel="preconnect" href="https://cdn.jsdelivr.net">
+<script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
+<style>
+  :root{--bg:#f7f7fb;--card:#fff;--text:#111827;--muted:#6b7280;--brand:#0f766e;--danger:#b91c1c;--border:#e5e7eb;--warn:#d97706}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);font-family:Inter,system-ui,Segoe UI,Roboto,Arial,sans-serif;color:var(--text)}
+  h1{margin:28px 0;text-align:center}
+  .wrap{max-width:1200px;margin:0 auto;padding:0 20px 40px}
+  .card{background:var(--card);border:1px solid var(--border);border-radius:14px;box-shadow:0 1px 2px rgba(0,0,0,.05);padding:18px}
+  .row{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  .toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0 14px}
+  button{border:1px solid var(--border);background:#fff;padding:8px 12px;border-radius:10px;cursor:pointer}
+  button.primary{background:var(--brand);border-color:var(--brand);color:#fff}
+  button.danger{background:var(--danger);border-color:var(--danger);color:#fff}
+  .hint{color:var(--muted);font-size:.9rem}
+  .error{color:var(--danger);font-size:.9rem;margin-top:6px;white-space:pre-wrap}
+  table{width:100%;border-collapse:separate;border-spacing:0;border:1px solid var(--border);border-radius:12px;overflow:hidden}
+  th,td{border-bottom:1px solid var(--border);padding:10px 8px;font-size:.92rem;vertical-align:top;background:#fff}
+  thead th{background:#f3f4f6;position:sticky;top:0;z-index:3}
+  td.bad{outline:2px solid rgba(185,28,28,.4);background:#fff5f5}
+  .status{display:inline-block;padding:2px 8px;border-radius:999px;font-size:.75rem}
+  .valid{background:#ecfdf5;color:#065f46}
+  .issues{background:#fff7ed;color:#7c2d12}
+  .cell{min-height:22px}
+  .header-actions{position:absolute;right:6px;top:6px;display:flex;gap:6px}
+  .tag{background:#eef2ff;color:#3730a3;border-radius:999px;padding:2px 8px;font-size:.75rem}
+  .sr-only{position:absolute;width:1px;height:1px;clip:rect(0,0,0,0);overflow:hidden;white-space:nowrap}
+
+  /* New: scrollable preview with always-visible scrollbars */
+  .table-container{max-height:60vh;overflow:auto;scrollbar-gutter:stable both-edges}
+  .table-container::-webkit-scrollbar{height:12px;width:12px}
+  .table-container::-webkit-scrollbar-thumb{background:#cbd5e1;border-radius:10px}
+  .table-container::-webkit-scrollbar-track{background:#f1f5f9}
+
+  /* Freeze status column */
+  .sticky-col{position:sticky;left:0;background:#fff;z-index:2}
+  thead .sticky-col{z-index:4}
+
+  /* Editor styles */
+  .editor{width:100%;min-width:180px;padding:6px 8px;border:1px solid var(--border);border-radius:8px}
+  .editor[role="combobox"]{padding:0}
+  .combo-wrap{display:flex;align-items:center;gap:6px}
+  .combo-input{flex:1 1 auto;border:none;outline:none;padding:8px;border-radius:8px}
+
+  /* Manual entry form */
+  .grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+  .field label{font-size:.85rem;color:var(--muted)}
+  .field input,.field select,.field textarea{width:100%;padding:8px;border:1px solid var(--border);border-radius:8px}
+  .full{grid-column:1/-1}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Tradeshow Lead Submission</h1>
+
+  <div class="card">
+    <div class="row">
+      <div>
+        <label>Upload CSV from badge scanner</label>
+        <input id="bulkFile" type="file" accept=".csv,text/csv"/>
+        <div class="hint">UTF‑8 CSV recommended. Headers auto‑mapped when possible.</div>
+      </div>
+      <div>
+        <label>Or paste CSV</label>
+        <textarea id="bulkPaste" rows="5" style="width:100%" placeholder="Paste raw CSV rows including header..."></textarea>
+      </div>
+    </div>
+    <div class="toolbar">
+      <button class="primary" onclick="parseBulk()">Parse</button>
+      <button onclick="clearBulk()">Clear</button>
+      <span id="summary" class="tag">No file</span>
+      <label style="display:flex;align-items:center;gap:6px">
+        <input id="filterIssues" type="checkbox" onchange="renderBulkTable()"/> Show rows with issues only
+      </label>
+    </div>
+    <div id="issues" class="error"></div>
+
+    <div id="bulkPreview" style="display:none">
+      <div class="hint" style="margin:8px 0">Tip: click a cell to edit. <strong>Tab</strong> saves & moves right, <strong>Enter</strong> saves & moves down, <strong>Esc</strong> cancels. Dropdowns are searchable.</div>
+      <div class="table-container">
+        <table id="bulkTable" aria-live="polite">
+          <thead></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <div class="toolbar" style="justify-content:space-between">
+        <div>
+          <button class="primary" id="addValidBtn" onclick="addValidToFile()" disabled>Add Valid Rows to File</button>
+          <button onclick="downloadFailures()">Download Failed Rows</button>
+        </div>
+        <div class="hint" id="legend"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="finalCard" class="card" style="margin-top:18px">
+    <div class="toolbar" style="justify-content:space-between">
+      <h3 style="margin:0">Leads Added</h3>
+      <div>
+        <button onclick="downloadJSON()">Save Session (.json)</button>
+        <label class="sr-only" for="restoreFile">Restore Session</label>
+        <label style="border:1px solid var(--border);padding:8px 12px;border-radius:10px;cursor:pointer">
+          Restore Session
+          <input type="file" id="restoreFile" accept="application/json" style="display:none" onchange="restoreJSON(this.files[0])">
+        </label>
+        <button class="primary" onclick="exportCSV()">Export CSV</button>
+      </div>
+    </div>
+    <div class="table-container">
+      <table id="finalTable">
+        <thead></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Manual One-by-One Entry -->
+  <div class="card" style="margin-top:18px">
+    <div class="toolbar" style="justify-content:space-between">
+      <h3 style="margin:0">Single Lead Entry</h3>
+      <button class="primary" onclick="addSingleLead()">Add to File</button>
+    </div>
+    <div class="grid" id="singleForm"></div>
+    <div class="hint">Required: Company, Last Name, Email, Country, Lead Source, Industry, Market, Brand Interest, Rating.</div>
+  </div>
+</div>
+
+<script>
+/* ===== Constants & helpers (same as original, with minor additions) ===== */
+const COLUMN_ORDER = ["Company","Project Status","Account Status","First Name","Last Name","Title","Email","Phone","Mobile","Street","City","State","Zip/Postal Code","Country","Lead Source","Industry","Market","Brand Interest","Subbrand (if applicable)","Rating","Job Function","Website","Lead Owner Email","Webform/Tradeshow Notes","Created Date"];
+const REQUIRED = ["Company","Last Name","Email","Country","Lead Source","Industry","Market","Brand Interest","Rating"];
+const industryToMarkets = {
+  "Automotive": ["Ceramic Substrates","Component Assembly","Control Modules","Fluids","Machined Parts","Other (Automotive)","Powdered Metal"],
+  "Beverage": ["Alternative Drinks","Beer","Bottled Water","Carbonated Soft Drinks","Cocktail Mixers","Coffee & Tea","Dairy (Beverage)","Energy Drinks & Shots","Juice & Juice Drinks","Other (Beverage)","Spirits","Sports Drinks","Wine"],
+  "Chemicals": ["Fertilizer","Household","Oil","Other (Chemicals)","Paint & Coatings"],
+  "Food": ["Agriculture","Bakery","Cereal","Cooking Oil","Dairy (Food)","Dressings/Sauces","Flavorings","Other (Food)","Pet Food","Powder","Protein","Snack Foods","Syrup"],
+  "Manufacturing": ["Aerospace","Construction","Containers","Electronics","Food Service Disposables (FSD)","Furniture","Machinery: Conveying","Machinery: Other","Machinery: Packaging","Marine","Metal","Mining","Other (Manufacturing)","Plastics & Rubber","Textiles","Wood"],
+  "Nutraceutical": ["Functional Beverage","Functional Food","Other (Nutraceutical)","Vitamins/Supplements"],
+  "Other": ["Cannabis","Education","Gel Packs","Other (Other)","Powder","Third Party","Tobacco"],
+  "Paper Printing": ["Binding","Other (Paper/Printing)","Paper Conversion","Printing / Digital Print","Sheets","Tissue"],
+  "Pharma": ["Animal Health","Biotechnology","Compound Pharmacies","Diagnostics","Injectables","Kitting","Liquid","Medical Devices","Other (Pharma)","Solid Dose","Vision"],
+  "Personal Care & Home Care": ["Cosmetics","Diapers","Household","Other (Personal Care)","Toiletries","Wipes"],
+  "Retailers": ["Distribution & Fulfillment","Ecommerce","Other (Retailers)","Retail","Wholesale"]
+};
+const DROPDOWNS = {
+  "Project Status": ["New Project","Existing Project","No Project Yet","Do Not Know Project Status"],
+  "Account Status": ["New or Potential Account","Existing Account","Do Not Know Account Status"],
+  "Lead Source": ["Aftermarket Department","Customer Referral","Email Campaign","Employee Referral","Event","Existing Customer","Form Submission","Lead Forensics","OEM/Integrator Referral","Online Chat","Other","Outbound Call","Partner Referral","Phone Inquiry","ProLead","ProMach","Purchased List","Social Media (LinkedIn)","Social Media","Target Lists","Trade Show","Vendor","Web","Zoominfo"],
+  "Job Function": ["Engineering/R&D","Executive Management","Finance & Accounting","Maintenance","Maintenance Manager","Marketing & Communications","Operations","Purchasing – Aftermarket/Consumables","Purchasing - Equipment","Sales"],
+  "Industry": Object.keys(industryToMarkets),
+  "Rating": ["Warm","Hot","Cold"]
+};
+const ROLE_LOCALS = ["abuse","admin","billing","compliance","contact","devnull","dns","ftp","hostmaster","hr","info","investor","jobs","list","mail","marketing","news","noc","no-reply","noreply","postmaster","privacy","root","sales","security","spam","support","sysadmin","team","webmaster"];
+function isRoleAddress(local){ const lp=local.toLowerCase(); return ROLE_LOCALS.some(role=>lp===role || lp.startsWith(role+"+")); }
+function isValidEmailFormat(email){ return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email); }
+function sanitizeForCSV(cell){ const s=String(cell ?? ""); return /^[=+\-@]/.test(s) ? "'"+s : s; }
+
+/* US/CA normalization */
+const US_STATES = ["Alabama","Alaska","Arizona","Arkansas","California","Colorado","Connecticut","Delaware","District of Columbia","Florida","Georgia","Hawaii","Idaho","Illinois","Indiana","Iowa","Kansas","Kentucky","Louisiana","Maine","Maryland","Massachusetts","Michigan","Minnesota","Mississippi","Missouri","Montana","Nebraska","Nevada","New Hampshire","New Jersey","New Mexico","New York","North Carolina","North Dakota","Ohio","Oklahoma","Oregon","Pennsylvania","Rhode Island","South Carolina","South Dakota","Tennessee","Texas","Utah","Vermont","Virginia","Washington","West Virginia","Wisconsin","Wyoming"];
+const CA_PROVINCES = ["Alberta","British Columbia","Manitoba","New Brunswick","Newfoundland and Labrador","Northwest Territories","Nova Scotia","Nunavut","Ontario","Prince Edward Island","Quebec","Saskatchewan","Yukon"];
+const US_ABBR = {AL:"Alabama",AK:"Alaska",AZ:"Arizona",AR:"Arkansas",CA:"California",CO:"Colorado",CT:"Connecticut",DE:"Delaware",DC:"District of Columbia",FL:"Florida",GA:"Georgia",HI:"Hawaii",ID:"Idaho",IL:"Illinois",IN:"Indiana",IA:"Iowa",KS:"Kansas",KY:"Kentucky",LA:"Louisiana",ME:"Maine",MD:"Maryland",MA:"Massachusetts",MI:"Michigan",MN:"Minnesota",MS:"Mississippi",MO:"Missouri",MT:"Montana",NE:"Nebraska",NV:"Nevada",NH:"New Hampshire",NJ:"New Jersey",NM:"New Mexico",NY:"New York",NC:"North Carolina",ND:"North Dakota",OH:"Ohio",OK:"Oklahoma",OR:"Oregon",PA:"Pennsylvania",RI:"Rhode Island",SC:"South Carolina",SD:"South Dakota",TN:"Tennessee",TX:"Texas",UT:"Utah",VT:"Vermont",VA:"Virginia",WA:"Washington",WV:"West Virginia",WI:"Wisconsin",WY:"Wyoming"};
+
+/* ===== State ===== */
+let bulkRows = []; // {row:Object, errors:string[]}
+let leads = [];    // committed
+
+/* ===== Parsing & mapping ===== */
+const HEADER_ALIASES = {"company":["company","account","account name"],"first name":["first name","firstname","given name","fname"],"last name":["last name","lastname","surname","lname"],"title":["title","job title"],"email":["email","e-mail","email address"],"phone":["phone","telephone","work phone"],"mobile":["mobile","cell","cell phone","mobile phone"],"street":["street","address","address 1","address1","street address"],"city":["city","town"],"state":["state","province","region","state/province"],"zip/postal code":["zip","postal","postal code","zip code"],"country":["country"],"lead source":["lead source","source"],"industry":["industry"],"market":["market","sub-industry"],"brand interest":["brand interest","brand"],"subbrand (if applicable)":["subbrand","sub brand","sub-brand"],"rating":["rating","temperature"],"job function":["job function","function","role"],"website":["website","url"],"webform/tradeshow notes":["notes","comments","tradeshow notes","webform notes"],"project status":["project status"],"account status":["account status"]};
+
+function parseBulk(){
+  const file = document.getElementById('bulkFile').files[0];
+  const pasted = document.getElementById('bulkPaste').value.trim();
+  if(!file && !pasted){ document.getElementById('issues').textContent='Please upload or paste a CSV.'; return; }
+  document.getElementById('issues').textContent='';
+
+  const doParse = text => {
+    const res = Papa.parse(text, {header:true, skipEmptyLines:true});
+    if(res.errors && res.errors.length){
+      document.getElementById('issues').textContent = 'CSV parse warnings:\n' + res.errors.map(e=>`Row ${e.row}: ${e.message}`).join('\n');
+    }
+    const headers = res.meta.fields || [];
+    const mapping = mapHeaders(headers);
+    const mappedCount = Object.keys(mapping).length;
+    const missing = COLUMN_ORDER.filter(c=>!mapping[c]).join(', ');
+    document.getElementById('summary').textContent = `${res.data.length} rows parsed • ${mappedCount} columns mapped • Missing: ${missing||'None'}`;
+
+    bulkRows = res.data.map(r=>{
+      const obj={}; COLUMN_ORDER.forEach(col => obj[col] = r[mapping[col]] ?? "");
+      obj["Created Date"] = obj["Created Date"] || new Date().toISOString();
+      return {row:obj, errors:[]};
+    });
+    validateAll();
+    document.getElementById('bulkPreview').style.display='block';
+    renderBulkTable();
+  };
+
+  if(file){ const reader=new FileReader(); reader.onload=e=>doParse(e.target.result); reader.readAsText(file); }
+  else { doParse(pasted); }
+}
+
+function mapHeaders(headers){
+  const lower=headers.map(h=>String(h||'').trim().toLowerCase());
+  const mapping={};
+  COLUMN_ORDER.forEach(target=>{
+    const aliases = HEADER_ALIASES[target.toLowerCase()] || [target.toLowerCase()];
+    let idx=-1; for(const a of aliases){ idx=lower.indexOf(a); if(idx!==-1) break; }
+    if(idx!==-1) mapping[target] = headers[idx];
+  });
+  return mapping;
+}
+
+/* ===== Validation ===== */
+function validateRow(obj){
+  const errs=[];
+  // required
+  REQUIRED.forEach(f=>{ if(!String(obj[f]||'').trim()) errs.push(`${f} is required`); });
+  // email
+  const e = String(obj["Email"]||"").trim();
+  if(e){
+    if(!isValidEmailFormat(e)) errs.push("Email format invalid");
+    const [local] = e.split("@"); if(isRoleAddress(local)) errs.push("Email appears to be role-based");
+  }
+  // country/state
+  const c = (obj["Country"]||"").trim();
+  let s = (obj["State"]||"").trim();
+  if(c.toLowerCase()==="united states"){
+    if(s.length===2 && US_ABBR[s.toUpperCase()]) s = US_ABBR[s.toUpperCase()];
+    obj["State"]=s;
+    if(s && !US_STATES.includes(s)) errs.push("State not recognized for United States");
+  }else if(c.toLowerCase()==="canada"){
+    if(s && !CA_PROVINCES.includes(s)) errs.push("Province not recognized for Canada");
+  }
+  // dropdowns
+  ["Project Status","Account Status","Lead Source","Job Function","Industry","Rating"].forEach(f=>{
+    const allowed = DROPDOWNS[f] || [];
+    if(obj[f] && !allowed.includes(obj[f])){
+      const cand = allowed.find(a => a.toLowerCase()===String(obj[f]).toLowerCase());
+      if(cand) obj[f]=cand; else errs.push(`${f} not recognized`);
+    }
+  });
+  // industry->market
+  const mk = industryToMarkets[obj["Industry"]] || [];
+  if(obj["Industry"] && obj["Market"] && !mk.includes(obj["Market"])) errs.push("Market not valid for Industry");
+  return errs;
+}
+
+function validateAll(){
+  bulkRows.forEach(r => r.errors = validateRow(r.row));
+}
+
+/* ===== Rendering (inline editing) ===== */
+function renderBulkTable(){
+  const table = document.getElementById('bulkTable');
+  const thead = table.tHead || table.createTHead();
+  const tbody = table.tBodies[0] || table.createTBody();
+  thead.innerHTML=''; tbody.innerHTML='';
+
+  const hr = document.createElement('tr');
+  // status col
+  const thStatus = document.createElement('th'); thStatus.textContent='Status'; thStatus.className='sticky-col'; hr.appendChild(thStatus);
+  COLUMN_ORDER.forEach((h,idx)=>{
+    const th=document.createElement('th');
+    th.textContent=h;
+    const box=document.createElement('div'); box.className='header-actions';
+    const fillBtn=document.createElement('button'); fillBtn.title='Fill Down'; fillBtn.textContent='Fill Down'; fillBtn.onclick=()=>fillDown(h);
+    box.appendChild(fillBtn); th.appendChild(box);
+    hr.appendChild(th);
+  });
+  thead.appendChild(hr);
+
+  const onlyIssues = document.getElementById('filterIssues').checked;
+  let validCount=0, issueCount=0;
+
+  bulkRows.forEach((rec, rowIndex)=>{
+    const hasIssues = rec.errors.length>0;
+    if(onlyIssues && !hasIssues) return;
+    const tr=document.createElement('tr');
+    const tdStatus=document.createElement('td');
+    tdStatus.innerHTML = `<span class="status ${hasIssues?'issues':'valid'}">${hasIssues?'Needs Fix':'Valid'}</span>`;
+    tdStatus.className='sticky-col';
+    tr.appendChild(tdStatus);
+
+    COLUMN_ORDER.forEach(field=>{
+      const td=document.createElement('td'); td.className='cell'; td.dataset.field=field; td.dataset.row=rowIndex;
+      if(rec.errors.some(msg=>msg.toLowerCase().includes(field.toLowerCase()))) td.classList.add('bad');
+      td.textContent = rec.row[field] || '';
+      td.onclick = (e)=> editCell(td, e.shiftKey ? 'down' : 'right');
+      tr.appendChild(td);
+    });
+    tbody.appendChild(tr);
+    if(hasIssues) issueCount++; else validCount++;
+  });
+
+  document.getElementById('legend').textContent = `${validCount} valid • ${issueCount} need fixes${onlyIssues?' (filtered)':''}`;
+  document.getElementById('addValidBtn').disabled = validCount===0;
+}
+
+/* Searchable combo for dropdowns using datalist */
+let comboId = 0;
+function makeCombo(options, current){
+  const id = `combo_${++comboId}`;
+  const wrap = document.createElement('div'); wrap.className='combo-wrap editor'; wrap.setAttribute('role','combobox');
+  const input = document.createElement('input'); input.className='combo-input'; input.setAttribute('list', id); input.value = current || '';
+  const dl = document.createElement('datalist'); dl.id = id;
+  const ph = document.createElement('option'); ph.value = ""; dl.appendChild(ph);
+  options.forEach(o=>{ const op=document.createElement('option'); op.value=o; dl.appendChild(op); });
+  wrap.appendChild(input); wrap.appendChild(dl);
+  return {wrap, input};
+}
+
+/* cell editor */
+function editCell(td, advanceDir='right'){
+  const rowIndex = +td.dataset.row;
+  const field = td.dataset.field;
+  const current = bulkRows[rowIndex].row[field] || '';
+  const isDropdown = !!DROPDOWNS[field] || (field==="Market");
+
+  let editor, comboInput;
+  if(isDropdown){
+    const opts = field==="Market" ? (industryToMarkets[bulkRows[rowIndex].row["Industry"]]||[]) : DROPDOWNS[field];
+    const combo = makeCombo(opts, current);
+    editor = combo.wrap; comboInput = combo.input;
+  }else{
+    editor = document.createElement('input'); editor.className='editor'; editor.value = current;
+  }
+
+  function commit(){
+    const value = (comboInput? comboInput.value : editor.value).trim();
+    bulkRows[rowIndex].row[field] = value;
+    if(field==="Industry"){ bulkRows[rowIndex].row["Market"]=""; }
+    bulkRows[rowIndex].errors = validateRow(bulkRows[rowIndex].row);
+    renderBulkTable();
+    focusNextCell(rowIndex, field, advanceDir);
+  }
+  function cancel(){ renderBulkTable(); }
+
+  td.innerHTML=''; td.appendChild(editor);
+  (comboInput||editor).focus();
+
+  (comboInput||editor).addEventListener('keydown', e=>{
+    if(e.key==="Enter"){ e.preventDefault(); commit(); }
+    if(e.key==="Tab"){ e.preventDefault(); advanceDir = e.shiftKey? 'left':'right'; commit(); }
+    if(e.key==="Escape"){ e.preventDefault(); cancel(); }
+  });
+  (comboInput||editor).addEventListener('blur', commit);
+}
+
+function focusNextCell(rowIndex, field, dir){
+  const cols = ["Status", ...COLUMN_ORDER];
+  let colIndex = cols.indexOf(field);
+  let r = rowIndex, c = colIndex;
+  if(dir==='right'){ c = Math.min(cols.length-1, colIndex+1); }
+  else if(dir==='left'){ c = Math.max(1, colIndex-1); }
+  else if(dir==='down'){ r = Math.min(bulkRows.length-1, rowIndex+1); }
+  const table = document.getElementById('bulkTable');
+  const tbody = table.tBodies[0];
+  const tr = tbody.rows[r];
+  if(tr){ const td = tr.cells[c]; if(td) td.click(); }
+}
+
+/* Fill down simple tool: applies a value to this column for all visible rows */
+function fillDown(field){
+  const val = prompt(`Fill down value for column "${field}" (applies to visible rows)`);
+  if(val===null) return;
+  const onlyIssues = document.getElementById('filterIssues').checked;
+  bulkRows.forEach(rec=>{
+    if(onlyIssues && rec.errors.length===0) return;
+    rec.row[field] = val;
+    if(field==="Industry"){ rec.row["Market"]=""; }
+    rec.errors = validateRow(rec.row);
+  });
+  renderBulkTable();
+}
+
+/* ===== Commit to final table ===== */
+function addValidToFile(){
+  const valid = bulkRows.filter(r=>r.errors.length===0).map(r=>r.row);
+  const before = leads.length;
+  valid.forEach(r=>{
+    const dup = leads.some(l => (l.Email||"").trim().toLowerCase()===String(r.Email||"").trim().toLowerCase() &&
+                                (l.Company||"").trim().toLowerCase()===String(r.Company||"").trim().toLowerCase());
+    if(!dup) leads.push(r);
+  });
+  renderFinalTable();
+  alert(`${leads.length - before} rows added to the file (duplicates skipped).`);
+}
+
+/* ===== Final table + export ===== */
+function renderFinalTable(){
+  const table=document.getElementById('finalTable');
+  const thead=table.tHead || table.createTHead();
+  const tbody=table.tBodies[0] || table.createTBody();
+  thead.innerHTML=''; tbody.innerHTML='';
+  const hr=document.createElement('tr');
+  COLUMN_ORDER.forEach(h=>{ const th=document.createElement('th'); th.textContent=h; hr.appendChild(th); });
+  thead.appendChild(hr);
+  leads.forEach(row=>{
+    const tr=document.createElement('tr');
+    COLUMN_ORDER.forEach(h=>{ const td=document.createElement('td'); td.textContent=row[h]||''; tr.appendChild(td); });
+    tbody.appendChild(tr);
+  });
+}
+
+function exportCSV(){
+  if(leads.length===0){ alert("No rows to export."); return; }
+  const headers = COLUMN_ORDER;
+  const lines=[headers.join(",")];
+  leads.forEach(row=>{
+    const cells=headers.map(h=>{
+      const val = sanitizeForCSV(row[h]||"");
+      const esc = String(val).replace(/"/g,'""');
+      return '"' + esc + '"';
+    });
+    lines.push(cells.join(","));
+  });
+  const csv=lines.join("\r\n");
+  const blob=new Blob([csv],{type:"text/csv"});
+  const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download="leads.csv"; a.click(); URL.revokeObjectURL(a.href);
+}
+
+/* Failures download */
+function downloadFailures(){
+  const failed = bulkRows.filter(r=>r.errors.length>0);
+  if(failed.length===0){ alert("No failures"); return; }
+  const headers=[...COLUMN_ORDER,"Issues"];
+  const lines=[headers.join(",")];
+  failed.forEach(({row,errors})=>{
+    const cells=COLUMN_ORDER.map(h=> '"' + String(sanitizeForCSV(row[h]||"")).replace(/"/g,'""') + '"');
+    const issues = '"' + errors.join(" | ").replace(/"/g,'""') + '"';
+    lines.push(cells.join(",")+","+issues);
+  });
+  const csv=lines.join("\r\n");
+  const blob=new Blob([csv],{type:"text/csv"});
+  const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download="bulk_failures.csv"; a.click(); URL.revokeObjectURL(a.href);
+}
+
+/* Save/Restore session for final leads */
+function downloadJSON(){
+  const blob = new Blob([JSON.stringify({leads},null,2)], {type:"application/json"});
+  const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download="leads-session.json"; a.click(); URL.revokeObjectURL(a.href);
+}
+function restoreJSON(file){
+  const r=new FileReader();
+  r.onload=e=>{ try{ const payload=JSON.parse(e.target.result); leads = Array.isArray(payload.leads)? payload.leads : leads; renderFinalTable(); }catch{ alert("Invalid JSON"); } };
+  r.readAsText(file);
+}
+
+function clearBulk(){
+  document.getElementById('bulkFile').value='';
+  document.getElementById('bulkPaste').value='';
+  document.getElementById('bulkPreview').style.display='none';
+  document.getElementById('issues').textContent='';
+  document.getElementById('summary').textContent='Cleared';
+  bulkRows=[];
+}
+
+/* ===== Single entry form ===== */
+const singleForm = document.getElementById('singleForm');
+const formFields = COLUMN_ORDER.filter(f=>f!=="Created Date");
+function buildSingleForm(){
+  singleForm.innerHTML='';
+  formFields.forEach(f=>{
+    const div=document.createElement('div'); div.className='field';
+    if(["Webform/Tradeshow Notes","Street"].includes(f)) div.classList.add('full');
+    const label=document.createElement('label'); label.textContent=f; div.appendChild(label);
+    let input;
+    if(f==="Industry" || f==="Rating" || f==="Lead Source" || f==="Job Function" || f==="Project Status" || f==="Account Status"){
+      input=document.createElement('select');
+      const ph=document.createElement('option'); ph.value=""; ph.textContent='-- Select --'; input.appendChild(ph);
+      (DROPDOWNS[f]||[]).forEach(o=>{ const op=document.createElement('option'); op.value=o; op.textContent=o; input.appendChild(op); });
+    } else if(f==="Market"){
+      input=document.createElement('select');
+      const ph=document.createElement('option'); ph.value=""; ph.textContent='-- Select Industry first --'; input.appendChild(ph);
+    } else if(f==="Webform/Tradeshow Notes"){
+      input=document.createElement('textarea'); input.rows=3;
+    } else {
+      input=document.createElement('input'); input.type='text';
+    }
+    input.id = `single_${f.replace(/\W+/g,'_')}`;
+    div.appendChild(input);
+    singleForm.appendChild(div);
+  });
+  // Industry -> Market linkage
+  const indSel = document.getElementById('single_Industry');
+  const mkSel = document.getElementById('single_Market');
+  indSel.addEventListener('change', ()=>{
+    mkSel.innerHTML='';
+    const ph=document.createElement('option'); ph.value=""; ph.textContent='-- Select --'; mkSel.appendChild(ph);
+    (industryToMarkets[indSel.value]||[]).forEach(o=>{ const op=document.createElement('option'); op.value=o; op.textContent=o; mkSel.appendChild(op); });
+  });
+}
+
+function collectSingleLead(){
+  const row={};
+  formFields.forEach(f=>{ const el=document.getElementById(`single_${f.replace(/\W+/g,'_')}`); row[f] = el ? el.value.trim() : ''; });
+  row["Created Date"] = new Date().toISOString();
+  return row;
+}
+
+function addSingleLead(){
+  const row = collectSingleLead();
+  const errs = validateRow(row);
+  if(errs.length){ alert('Please fix:\n\n' + errs.join('\n')); return; }
+  const dup = leads.some(l => (l.Email||"").trim().toLowerCase()===String(row.Email||"").trim().toLowerCase() && (l.Company||"").trim().toLowerCase()===String(row.Company||"").trim().toLowerCase());
+  if(dup){ if(!confirm('Duplicate detected by Company + Email. Add anyway?')) return; }
+  leads.push(row);
+  renderFinalTable();
+  alert('Lead added.');
+  // Clear minimal fields for speed
+  ["First Name","Last Name","Email","Company","Brand Interest","Webform/Tradeshow Notes"].forEach(f=>{ const el=document.getElementById(`single_${f.replace(/\W+/g,'_')}`); if(el) el.value=''; });
+}
+
+// init
+buildSingleForm();
+</script>
+</body>
+</html>
